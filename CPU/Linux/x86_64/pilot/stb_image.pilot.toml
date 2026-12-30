@@ -16,7 +16,7 @@ reason_function = "stbi_failure_reason"
 opaque_handles = false
 
 [[namespace]]
-name = "Fidelity.Image.Stb"
+name = "Image.Stb"
 description = "stb_image decoding and query functions"
 library = "stb_image"
 functions = [

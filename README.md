@@ -1,17 +1,17 @@
-# Fidelity.Image
+# Image
 
 Pure-computation image decoding and manipulation library for the Fidelity ecosystem.
 
-Fidelity.Image is a Tier 2 library that provides platform-specific image decoding backends behind a common API surface. It operates headlessly with no display dependencies, making it suitable for both UI rendering pipelines and batch image processing.
+Image is a Tier 2 library that provides platform-specific image decoding backends behind a common API surface. It operates headlessly with no display dependencies, making it suitable for both UI rendering pipelines and batch image processing.
 
 ## Architecture
 
-Fidelity.Image sits between platform bindings (Tier 1) and application code (Tier 3):
+Image sits between platform bindings (Tier 1) and application code (Tier 3):
 
 ```
 Application (HelloWayland, Warhol, ...)
         |
-  Fidelity.Image          ← Tier 2: idiomatic decode/query API
+  Image          ← Tier 2: idiomatic decode/query API
         |
   Platform backends        ← Tier 1: Farscape-generated FidelityExtern bindings
     ├── Linux: stb_image

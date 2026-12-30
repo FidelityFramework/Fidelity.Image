@@ -17,7 +17,7 @@ success_value = "RESVG_OK"
 opaque_handles = true
 
 [[namespace]]
-name = "Fidelity.Image.Resvg"
+name = "Image.Resvg"
 description = "SVG parsing, rendering, and node queries"
 library = "resvg"
 functions = [
