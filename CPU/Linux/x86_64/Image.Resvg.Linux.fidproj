@@ -1,0 +1,20 @@
+[package]
+name = "Image.Resvg.Linux"
+version = "0.2.0"
+description = "Pure-NTU Linux x86_64 SVG rasterization over Farscape-generated resvg bindings"
+
+[compilation]
+target = "cpu"
+
+[platform]
+runtime_model = "libc"
+os = "linux"
+arch = "x86_64"
+word_size = 64
+
+[build]
+output_kind = "library"
+sources = [
+    "Generated/ResvgRaw.clef",
+    "ResvgHost.clef"
+]

@@ -1,0 +1,55 @@
+[library]
+module = "Image.Resvg.Linux.Raw"
+name = "resvg"
+target = "x86_64-unknown-linux-gnu"
+# Linux x86_64 resvg SVG rasterization overlay for Image.Resvg.Linux.
+include_dirs = ["/usr/include/resvg"]
+headers = [
+  "resvg.h"
+]
+functions = [
+  "resvg_options_create",
+  "resvg_options_destroy",
+  "resvg_options_set_stylesheet",
+  "resvg_options_load_system_fonts",
+  "resvg_parse_tree_from_file",
+  "resvg_tree_destroy",
+  "resvg_render"
+]
+
+[[structs]]
+c_name = "resvg_transform"
+clef_name = "ResvgTransform"
+fields = ["a", "b", "c", "d", "e", "f"]
+
+[functions.resvg_options_create]
+owned_return = "resvg_options_destroy"
+ret_nullable = true
+ret_clef_type = "option<CHandle<unit>>"
+
+[functions.resvg_options_destroy.params.opt]
+clef_type = "CHandle<unit>"
+
+[functions.resvg_options_set_stylesheet.params.opt]
+clef_type = "CHandle<unit>"
+
+[functions.resvg_options_load_system_fonts.params.opt]
+clef_type = "CHandle<unit>"
+
+[functions.resvg_parse_tree_from_file]
+ret_abi = "Sint32"
+
+[functions.resvg_parse_tree_from_file.params.opt]
+clef_type = "CHandle<unit>"
+
+[functions.resvg_parse_tree_from_file.params.tree]
+clef_type = "CHandle<unit>"
+
+[functions.resvg_tree_destroy.params.tree]
+clef_type = "CHandle<unit>"
+
+[functions.resvg_render.params.tree]
+clef_type = "CHandle<unit>"
+
+[functions.resvg_render.params.pixmap]
+clef_type = "CHandle<unit>"
