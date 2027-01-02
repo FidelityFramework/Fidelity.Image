@@ -17,6 +17,12 @@ val resvg_memcpy_out_handles (dest: outref<option<CHandle<unit>> array>) (src: C
 val resvg_memcpy_out_bytes ([<CountedBy("n"); Abi(Uint8)>] dest: outref<int array>) (src: CHandle<unit>) ([<Abi(Uint64)>] n: int) : option<CHandle<unit>>
     require (n >= 0 && n <= dest.Length)
 
+// Exact x86_64 SysV ABI lowering for `resvg_render(tree, resvg_transform byval[24B], width, height, pixmap)`:
+// GPRs carry (rdi=tree, rsi=width, rdx=height, rcx=pixmap), while the 24-byte MEMORY-class
+// `resvg_transform` struct (`6 x f32`) occupies stack slots 0(%rsp)..23(%rsp) (args 7..9).
+[<FidelityExtern("resvg", "resvg_render")>]
+val resvg_render_sysv64 (tree: CHandle<unit>) ([<Abi(Uint32)>] width: int) ([<Abi(Uint32)>] height: int) (pixmap: CHandle<unit>) (padR8: int) (padR9: int) (ab: int) (cd: int) (ef: int) : unit
+
 let private clampU32 (x: int) : int =
     ensure (fun r -> r >= 0 && r <= 4294967295)
     if x < 0 then 0
@@ -74,8 +80,10 @@ let rasterizeStyledPixels (svgPath: string) (width: int) (height: int) (css: str
                             resvg_options_destroy opts
                             None
                         | Some pixPtr ->
-                            let ident : ResvgTransform = { a = 1.0; b = 0.0; c = 0.0; d = 1.0; e = 0.0; f = 0.0 }
-                            resvg_render tree ident (clampU32 width) (clampU32 height) pixPtr
+                            // Identity transform in IEEE-754 f32 pairs: (a=1.0f, b=0.0f), (c=0.0f, d=1.0f), (e=0.0f, f=0.0f).
+                            let ab = 0x3F800000
+                            let cd = 0x3F800000 <<< 32
+                            resvg_render_sysv64 tree (clampU32 width) (clampU32 height) pixPtr 0 0 ab cd 0
                             let rawBytes : int array = Array.zeroCreate byteCount
                             let copied =
                                 if byteCount >= 0 && byteCount <= rawBytes.Length then
