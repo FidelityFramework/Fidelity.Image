@@ -2,6 +2,8 @@
 
 Pure-computation image decoding and manipulation library for the Fidelity ecosystem.
 
+[Issues](https://forge.brdpt.dev/FidelityFramework/Image/issues) | [Milestones](https://forge.brdpt.dev/FidelityFramework/Image/milestones)
+
 Image is a Tier 2 library that provides platform-specific image decoding backends behind a common API surface. It operates headlessly with no display dependencies, making it suitable for both UI rendering pipelines and batch image processing.
 
 ## Architecture
