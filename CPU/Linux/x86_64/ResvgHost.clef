@@ -7,6 +7,9 @@ open Image.Resvg.Linux.Raw
 [<FidelityExtern("c", "calloc")>]
 val resvg_calloc ([<Abi(Uint64)>] nmemb: int) ([<Abi(Uint64)>] size: int) : option<CHandle<unit>>
 
+[<FidelityExtern("c", "memset")>]
+val resvg_memset (ptr: CHandle<unit>) ([<Abi(Sint32)>] value: int) ([<Abi(Uint64)>] n: int) : option<CHandle<unit>>
+
 [<FidelityExtern("c", "free")>]
 val resvg_free (ptr: CHandle<unit>) : unit
 
@@ -22,6 +25,12 @@ val resvg_memcpy_out_bytes ([<CountedBy("n"); Abi(Uint8)>] dest: outref<int arra
 // `resvg_transform` struct (`6 x f32`) occupies stack slots 0(%rsp)..23(%rsp) (args 7..9).
 [<FidelityExtern("resvg", "resvg_render")>]
 val resvg_render_sysv64 (tree: CHandle<unit>) ([<Abi(Uint32)>] width: int) ([<Abi(Uint32)>] height: int) (pixmap: CHandle<unit>) (padR8: int) (padR9: int) (ab: int) (cd: int) (ef: int) : unit
+
+let private clampS32 (x: int) : int =
+    ensure (fun r -> r >= -2147483647 - 1 && r <= 2147483647)
+    if x < -2147483647 - 1 then -2147483647 - 1
+    elif x > 2147483647 then 2147483647
+    else x
 
 let private clampU32 (x: int) : int =
     ensure (fun r -> r >= 0 && r <= 4294967295)
@@ -40,6 +49,188 @@ let private readOutHandle (slotPtr: CHandle<unit>) : option<CHandle<unit>> =
     match resvg_memcpy_out_handles arr slotPtr 8 with
     | Some _ -> arr.[0]
     | None -> None
+
+let private resvgReadU32LE (bs: int array) (off: int) : int =
+    if off >= 0 && off + 3 < bs.Length then
+        (bs.[off] &&& 255)
+        ||| ((bs.[off + 1] &&& 255) <<< 8)
+        ||| ((bs.[off + 2] &&& 255) <<< 16)
+        ||| ((bs.[off + 3] &&& 255) <<< 24)
+    else 0
+
+/// Decodes a bounded IEEE-754 single-precision float (`0..65535`) to the nearest integer pixel.
+let private resvgDecodeF32Round (bits: int) : int =
+    let sign = (Bits.shrUnsigned bits 31) &&& 1
+    let exp = ((Bits.shrUnsigned bits 23) &&& 255) - 127
+    let frac = bits &&& 0x7FFFFF
+    if exp < 0 || exp > 20 then 0
+    else
+        let mant = 0x800000 ||| frac
+        let shift = 23 - exp
+        let mag =
+            if shift > 0 then
+                let half = 1 <<< (shift - 1)
+                Bits.shrUnsigned (mant + half) shift
+            elif shift = 0 then mant
+            else mant <<< (0 - shift)
+        if sign <> 0 then 0 - mag else mag
+
+/// Persistent `resvg` font and scratch-buffer context. Loads system fonts once
+/// at creation time so interactive frames parse and rasterize in-memory SVG
+/// documents without repeated filesystem font scanning.
+type ResvgContext = {
+    Opts: CHandle<unit>
+    TreeSlot: CHandle<unit>
+    BboxSlot: CHandle<unit>
+    mutable PixPtr: option<CHandle<unit>>
+    mutable PixCapBytes: int
+    mutable RawBytes: int array
+    mutable Destroyed: bool
+}
+
+/// Measured bounding box of one queried SVG node in canvas pixels.
+type SvgNodeBounds = {
+    Valid: bool
+    X: int
+    Y: int
+    W: int
+    H: int
+}
+
+let private emptyBounds : SvgNodeBounds =
+    { Valid = false; X = 0; Y = 0; W = 0; H = 0 }
+
+/// Creates a persistent `ResvgContext`, loading system fonts once and configuring
+/// clean Linux sans-serif and monospace defaults.
+let createContext () : option<ResvgContext> =
+    match resvg_options_create () with
+    | None -> None
+    | Some opts ->
+        resvg_options_load_system_fonts opts
+        resvg_options_set_font_family opts "Adwaita Sans"
+        resvg_options_set_sans_serif_family opts "Adwaita Sans"
+        resvg_options_set_monospace_family opts "JetBrainsMono Nerd Font"
+        match resvg_calloc 1 8 with
+        | None ->
+            resvg_options_destroy opts
+            None
+        | Some treeSlot ->
+            match resvg_calloc 1 16 with
+            | None ->
+                resvg_free treeSlot
+                resvg_options_destroy opts
+                None
+            | Some bboxSlot ->
+                Some {
+                    Opts = opts
+                    TreeSlot = treeSlot
+                    BboxSlot = bboxSlot
+                    PixPtr = None
+                    PixCapBytes = 0
+                    RawBytes = Array.zeroCreate 1
+                    Destroyed = false
+                }
+
+/// Releases all native resources owned by `ctx` (idempotent).
+let destroyContext (ctx: ResvgContext) : unit =
+    if not ctx.Destroyed then
+        ctx.Destroyed <- true
+        match ctx.PixPtr with
+        | Some p ->
+            resvg_free p
+            ctx.PixPtr <- None
+            ctx.PixCapBytes <- 0
+        | None -> ()
+        resvg_free ctx.BboxSlot
+        resvg_free ctx.TreeSlot
+        resvg_options_destroy ctx.Opts
+
+let private ensureScratch (ctx: ResvgContext) (byteCount: int) : option<CHandle<unit>> =
+    if byteCount <= 0 then None
+    else
+        let okPtr =
+            match ctx.PixPtr with
+            | Some p when ctx.PixCapBytes >= byteCount -> Some p
+            | prevOpt ->
+                match prevOpt with
+                | Some oldP -> resvg_free oldP
+                | None -> ()
+                ctx.PixPtr <- None
+                ctx.PixCapBytes <- 0
+                match resvg_calloc 1 (clampU64 byteCount) with
+                | None -> None
+                | Some newP ->
+                    ctx.PixPtr <- Some newP
+                    ctx.PixCapBytes <- byteCount
+                    Some newP
+        match okPtr with
+        | None -> None
+        | Some p ->
+            if ctx.RawBytes.Length < byteCount then
+                ctx.RawBytes <- Array.zeroCreate byteCount
+            let _ = resvg_memset p (clampS32 0) (clampU64 byteCount)
+            Some p
+
+/// Parses an in-memory UTF-8 SVG document with `ctx` (reusing its cached system
+/// font database), renders it at `width x height`, optionally measures one
+/// element's pixel bounding box (`probeNodeId`), and writes packed `ARGB8888`
+/// (`(A <<< 24) ||| (R <<< 16) ||| (G <<< 8) ||| B`, matching Wayland `XRGB8888`/
+/// `ARGB8888` and `UI.Areas.SoftwareSurface`) directly into `destArgb`.
+let rasterizeSvgDataArgb (ctx: ResvgContext) (svg: string) (width: int) (height: int) (destArgb: int array) (probeNodeId: string) : option<SvgNodeBounds> =
+    if ctx.Destroyed || svg.Length = 0 || width <= 0 || height <= 0 || width > 4096 || height > 4096 then
+        None
+    else
+        let pixelCount = width * height
+        let byteCount = pixelCount * 4
+        if pixelCount > destArgb.Length || byteCount <= 0 then
+            None
+        else
+            let svgLen = String.byteLength svg
+            let rc = resvg_parse_tree_from_data svg (clampU64 svgLen) ctx.Opts ctx.TreeSlot
+            if rc <> 0 then None
+            else
+                match readOutHandle ctx.TreeSlot with
+                | None -> None
+                | Some tree ->
+                    let bounds =
+                        if probeNodeId.Length > 0 && resvg_get_node_bbox tree probeNodeId ctx.BboxSlot then
+                            let bArr : int array = Array.zeroCreate 16
+                            match resvg_memcpy_out_bytes bArr ctx.BboxSlot 16 with
+                            | Some _ ->
+                                { Valid = true
+                                  X = resvgDecodeF32Round (resvgReadU32LE bArr 0)
+                                  Y = resvgDecodeF32Round (resvgReadU32LE bArr 4)
+                                  W = resvgDecodeF32Round (resvgReadU32LE bArr 8)
+                                  H = resvgDecodeF32Round (resvgReadU32LE bArr 12) }
+                            | None -> emptyBounds
+                        else emptyBounds
+                    match ensureScratch ctx byteCount with
+                    | None ->
+                        resvg_tree_destroy tree
+                        None
+                    | Some pixPtr ->
+                        let ab = 0x3F800000
+                        let cd = 0x3F800000 <<< 32
+                        resvg_render_sysv64 tree (clampU32 width) (clampU32 height) pixPtr 0 0 ab cd 0
+                        let raw = ctx.RawBytes
+                        let copied =
+                            if byteCount >= 0 && byteCount <= raw.Length then
+                                match resvg_memcpy_out_bytes raw pixPtr byteCount with
+                                | Some _ -> true
+                                | None -> false
+                            else false
+                        resvg_tree_destroy tree
+                        if not copied then None
+                        else
+                            let mutable i = 0
+                            while i < pixelCount && (i * 4 + 3) < raw.Length && i < destArgb.Length do
+                                let r = raw.[i * 4] &&& 255
+                                let g = raw.[i * 4 + 1] &&& 255
+                                let b = raw.[i * 4 + 2] &&& 255
+                                let a = raw.[i * 4 + 3] &&& 255
+                                destArgb.[i] <- (a <<< 24) ||| (r <<< 16) ||| (g <<< 8) ||| b
+                                i <- i + 1
+                            Some bounds
 
 /// Rasterizes an SVG file with an optional CSS stylesheet into a premultiplied
 /// RGBA8888 pixel array (one packed 32-bit `R | (G << 8) | (B << 16) | (A << 24)`

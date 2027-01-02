@@ -22,11 +22,26 @@ val resvg_options_destroy (opt: CHandle<unit>) : unit
 [<FidelityExtern("resvg", "resvg_options_set_stylesheet")>]
 val resvg_options_set_stylesheet (opt: CHandle<unit>) ([<NullTerminated>] content: string) : unit
 
+[<FidelityExtern("resvg", "resvg_options_set_font_family")>]
+val resvg_options_set_font_family (opt: CHandle<unit>) ([<NullTerminated>] family: string) : unit
+
+[<FidelityExtern("resvg", "resvg_options_set_sans_serif_family")>]
+val resvg_options_set_sans_serif_family (opt: CHandle<unit>) ([<NullTerminated>] family: string) : unit
+
+[<FidelityExtern("resvg", "resvg_options_set_monospace_family")>]
+val resvg_options_set_monospace_family (opt: CHandle<unit>) ([<NullTerminated>] family: string) : unit
+
 [<FidelityExtern("resvg", "resvg_options_load_system_fonts")>]
 val resvg_options_load_system_fonts (opt: CHandle<unit>) : unit
 
 [<FidelityExtern("resvg", "resvg_parse_tree_from_file", Ret = Sint32)>]
 val resvg_parse_tree_from_file ([<NullTerminated>] file_path: string) (opt: CHandle<unit>) (tree: CHandle<unit>) : int
+
+[<FidelityExtern("resvg", "resvg_parse_tree_from_data", Ret = Sint32)>]
+val resvg_parse_tree_from_data ([<NullTerminated>] data: string) ([<Abi(Uint64)>] len: int) (opt: CHandle<unit>) (tree: CHandle<unit>) : int
+
+[<FidelityExtern("resvg", "resvg_get_node_bbox")>]
+val resvg_get_node_bbox (tree: CHandle<unit>) ([<NullTerminated>] id: string) (bbox: CHandle<unit>) : bool
 
 [<FidelityExtern("resvg", "resvg_tree_destroy")>]
 val resvg_tree_destroy (tree: CHandle<unit>) : unit
